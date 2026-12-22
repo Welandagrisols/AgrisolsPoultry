@@ -1,0 +1,4 @@
+{"expo":{"name":"Layer Manager","slug":"agrisols-layer-manager","version":"1.0.0","orientation":"portrait","icon":"./assets/icon.png","userInterfaceStyle":"light","scheme":"agrisols-layers",
+"splash":{"image":"./assets/splash-icon.png","resizeMode":"contain","backgroundColor":"#F1F2F4"},
+"android":{"package":"com.agrisols.layermanager","adaptiveIcon":{"foregroundImage":"./assets/android-icon-foreground.png","backgroundImage":"./assets/android-icon-background.png"},"permissions":["CAMERA"]},
+"plugins":["expo-font","expo-sharing",["expo-image-picker",{"cameraPermission":"Used to photograph dead birds when mortality is high."}]]}}
