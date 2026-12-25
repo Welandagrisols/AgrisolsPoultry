@@ -1,5 +1,5 @@
 import 'react-native-gesture-handler';
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { NavigationContainer } from '@react-navigation/native';
@@ -12,7 +12,8 @@ import { C, F } from './src/theme';
 import { day } from './src/calc';
 import { hydrate, useStore } from './src/store';
 import { AppHeader } from './src/ui';
-import { FarmPicker, Login } from './src/screens/Auth';
+import { FarmPicker, Login, Setup, Signup } from './src/screens/Auth';
+import { isConfigured, loadConfig } from './src/client';
 import Home from './src/screens/Home';
 import Record from './src/screens/Record';
 import FormScreen from './src/screens/Form';
@@ -21,6 +22,9 @@ import { DailyCheck, Health } from './src/screens/Health';
 import { Export, Fix, Report, ReportsHub, Sales, Staff } from './src/screens/Reports';
 import { canDo } from './src/forms';
 import { PinGate } from './src/Lock';
+import DailyLog from './src/screens/DailyLog';
+import { Batches, FarmSetup } from './src/screens/Farm';
+import { Slip } from './src/screens/Slip';
 
 const Stack = createNativeStackNavigator(), Tab = createBottomTabNavigator();
 const icons: Record<string, any> = { Home: 'home', Record: 'create', Health: 'medkit', Reports: 'stats-chart' };
@@ -35,8 +39,10 @@ function Tabs() {
 export default function App() {
   const [fonts] = useFonts({ Montserrat_700Bold, Inter_400Regular, Inter_700Bold });
   const st = useStore();
-  useEffect(() => { hydrate(); }, []);
-  if (!fonts || !st.ready) return <View style={{ flex: 1, justifyContent: 'center' }}><ActivityIndicator color={C.teal} /></View>;
+  const [cfgOk, setCfgOk] = useState<boolean | null>(null);
+  useEffect(() => { hydrate(); loadConfig().then(() => setCfgOk(isConfigured())); }, []);
+  if (!fonts || !st.ready || cfgOk === null) return <View style={{ flex: 1, justifyContent: 'center' }}><ActivityIndicator color={C.teal} /></View>;
+  if (!cfgOk) return <Setup onDone={() => setCfgOk(true)} />;
   const sub = st.farm ? `${st.farm.name} · ${st.farm.role} · ${day()}` : 'Powered by Agrisols Systems';
   const hdr = (title: string) => ({ header: () => <AppHeader title={title} sub={sub} /> });
   return (
@@ -44,13 +50,20 @@ export default function App() {
     <NavigationContainer>
       <StatusBar style="light" />
       <Stack.Navigator>
-        {!st.user ? <Stack.Screen name="Login" component={Login} options={hdr('Layer Manager')} />
+        {!st.user ? <>
+            <Stack.Screen name="Login" component={Login} options={{ headerShown: false }} />
+            <Stack.Screen name="Signup" component={Signup} options={{ headerShown: false }} />
+          </>
           : !st.farm ? <Stack.Screen name="Farm" component={FarmPicker} options={hdr('Layer Manager')} />
           : <>
             <Stack.Screen name="Tabs" component={Tabs} options={hdr('Layer Manager')} />
             <Stack.Screen name="Form" component={FormScreen} options={({ route }: any) => hdr(require('./src/forms').FORMS[route.params.key].title)} />
             <Stack.Screen name="Receipt" component={Receipt} options={hdr('Receipt')} />
             <Stack.Screen name="DailyCheck" component={DailyCheck} options={hdr('Daily check')} />
+            <Stack.Screen name="DailyLog" component={DailyLog} options={hdr('Daily log')} />
+            <Stack.Screen name="FarmSetup" component={FarmSetup} options={hdr('Rooms and sections')} />
+            <Stack.Screen name="Batches" component={Batches} options={hdr('Batches')} />
+            <Stack.Screen name="Slip" component={Slip} options={hdr('Daily control slip')} />
             <Stack.Screen name="Report" component={Report} options={hdr('Report')} />
             <Stack.Screen name="Sales" component={Sales} options={hdr('Recent sales')} />
             <Stack.Screen name="Export" component={Export} options={hdr('Export reports')} />

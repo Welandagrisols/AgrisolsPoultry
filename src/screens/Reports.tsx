@@ -20,6 +20,7 @@ export function ReportsHub({ navigation }: any) {
     ['Who owes us', () => go('Report', { kind: 'credit' }), canDo(role, 'cashier')], ['Performance', () => go('Report', { kind: 'perf' }), boss],
     ['Recent sales: reprint or void', () => go('Sales'), boss], ['Export reports', () => go('Export'), boss],
     ['Edits and late entries', () => go('Report', { kind: 'audit' }), ['admin', 'owner'].includes(role)], ['Mortality photos', () => go('Report', { kind: 'photos' }), boss],
+    ['Batches: profit, closeout, rest', () => go('Batches'), boss], ['Rooms, sections and settings', () => go('FarmSetup'), boss], ['Daily control slip: print or share', () => go('Slip'), boss],
     ["Correct today's entries", () => go('Fix'), boss], ['Staff', () => go('Staff'), ['admin', 'owner'].includes(role)],
   ];
   return <Page>{items.filter(i => i[2]).map(i => <Btn key={i[0]} kind="soft" label={i[0]} onPress={i[1]} />)}<PinButton /></Page>;
@@ -78,7 +79,7 @@ export function Sales() {
   );
 }
 
-const EXPORTS: [string, string][] = [['shrink', 'Shrinkage and audit'], ['prod', 'House production'], ['ledger', 'Sales and credit'], ['pnl', 'Profit and loss'], ['vet', 'Vet and vaccination']];
+const EXPORTS: [string, string][] = [['daily', 'Daily control log'], ['batch', 'Batch profit and closeout'], ['shrink', 'Shrinkage and audit'], ['prod', 'House production'], ['ledger', 'Sales and credit'], ['pnl', 'Profit and loss'], ['vet', 'Vet and vaccination']];
 export function Export() {
   const [from, setFrom] = useState(day().slice(0, 8) + '01'), [to, setTo] = useState(day()), [house, setHouse] = useState(''), [busy, setBusy] = useState('');
   const houses = rows('house_status');

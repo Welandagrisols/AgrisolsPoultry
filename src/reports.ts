@@ -1,5 +1,5 @@
 import { client } from './client';
-import { Row, day, eggsOf, kes, sum } from './calc';
+import { Row, batchEconomics, day, eggsOf, kes, sum } from './calc';
 import { every, get } from './store';
 
 export type Block = { title?: string; lines?: [string, string][]; tone?: 'red' | 'amber'; text?: string; image?: string };
@@ -85,6 +85,8 @@ export async function photos(): Promise<Block[]> {
 // ---- export reports ----
 export type Table = { head: string[]; body: (string | number)[][] };
 export async function buildReport(k: string, from: string, to: string, house: string): Promise<Table> {
+  if (k === 'daily') return dailyReport(from, to, house);
+  if (k === 'batch') return batchReport();
   const between = (c: string) => (q: any) => q.gte(c, from).lte(c, to), mine = (a: Row[]) => (house ? a.filter(r => r.house_id === house) : a);
   const houses = await every('houses'), name = (id: string) => houses.find(h => h.id === id)?.name || '';
   const dates: string[] = []; for (let t = Date.parse(from); t <= Date.parse(to); t += 864e5) dates.push(new Date(t).toISOString().slice(0, 10));
@@ -119,3 +121,68 @@ export async function buildReport(k: string, from: string, to: string, house: st
 export const toCsv = (t: Table) => [t.head, ...t.body].map(row => row.map(c => { let v = String(c ?? ''); if (typeof c === 'string' && /^[=+\-@]/.test(v)) v = "'" + v; return '"' + v.replace(/"/g, '""') + '"'; }).join(',')).join('\r\n');
 const esc = (s: any) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 export const toHtml = (title: string, t: Table) => `<html><body style="font-family:sans-serif;font-size:10px"><h3>Agrisols Systems: ${esc(title)}</h3><table border="1" cellspacing="0" cellpadding="4" style="border-collapse:collapse;width:100%"><tr>${t.head.map(h => `<th style="background:#0F172A;color:#fff">${esc(h)}</th>`).join('')}</tr>${t.body.map(r => `<tr>${r.map(c => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</table></body></html>`;
+
+// ---------- batches ----------
+export async function batchSummary(b: Row) {
+  const [offtake, expenses, feedIssues, feedBuys, eggs, eggSales, lostRows] = await Promise.all([
+    every('bird_sales', q => q.eq('batch_id', b.id)), every('expenses', q => q.eq('batch_id', b.id)), every('feed_issues', q => q.eq('batch_id', b.id)),
+    every('feed_ledger', q => q.eq('entry_type', 'purchase')), every('egg_logs', q => q.eq('batch_id', b.id)),
+    every('sales', q => q.gte('sale_date', b.placed_on).lte('sale_date', b.closed_on || day())), every('mortality', q => q.eq('batch_id', b.id))]);
+  return batchEconomics({ batch: b, offtake, expenses, feedIssues, feedBuys, eggs, eggSales, lost: sum(lostRows, r => r.deaths + r.culls) });
+}
+
+// ---------- daily control summary (used by the slip, print, share and the export) ----------
+import { cumMortalityPct, density, DENSITY_LABEL, flagOn, greenCheck, mashPricePerKg, mashSaved, mortalityAlert, weeksOf } from './calc';
+export type Summary = { title: string; lines: [string, string][]; alerts: string[] };
+export function daySummary(o: { farm: string; date: string; section: Row; log?: Row | null; check?: Row | null; settings?: Row | null; room?: Row | null; feedBuys?: Row[]; people?: Record<string, string> }): Summary {
+  const h = o.section, lines: [string, string][] = [], alerts: string[] = [], log = o.log ?? null, who = (id?: string | null) => (id ? o.people?.[id] || id.slice(0, 6) : '');
+  const at = (t?: string | null) => (t ? new Date(t).toLocaleString('en-GB', { hour12: false }).slice(0, 17) : '');
+  lines.push(['Section', h.name]);
+  if (h.batch_id) lines.push(['Batch', `${h.batch_name || ''} ${h.bird_type} wk ${weeksOf(h.age_days)}`.trim()]);
+  lines.push(['Live birds', String(h.live_birds)]);
+  const d = density(h.live_birds, h.length_m, h.width_m);
+  if (d) { lines.push(['Density', `${d.perM2}/m2 ${DENSITY_LABEL[d.status]}`]); if (d.status !== 'safe') alerts.push(`Density is ${DENSITY_LABEL[d.status].toLowerCase()}`); }
+  if (h.birds_placed > 0) { const p = cumMortalityPct(h.birds_placed, h.lost_total); lines.push(['Mortality to date', p + '%']); if (mortalityAlert(p)) alerts.push(`Mortality ${p}% is above 5%`); }
+  if (log) {
+    if (flagOn('enable_temp_log', o.room, o.settings) && (log.temp_morning_c != null || log.temp_evening_c != null)) lines.push(['Temp AM / PM', `${log.temp_morning_c ?? '-'} / ${log.temp_evening_c ?? '-'} C`]);
+    lines.push(['Mash', `${log.mash_kg} kg`]);
+    if (flagOn('enable_green_feed', o.room, o.settings)) {
+      const g = greenCheck({ enabled: true, ageDays: h.age_days, mashKg: log.mash_kg, greenKg: log.green_kg });
+      lines.push(['Green feed', `${log.green_kg} kg (${Math.round(g.ratio * 100)}%)`]);
+      const price = mashPricePerKg(o.feedBuys ?? []); if (price != null && log.green_kg > 0) lines.push(['Mash saved', kes(mashSaved(log.green_kg, price, o.settings?.green_replaces_mash_pct ?? 100))]);
+      alerts.push(...g.warnings);
+    }
+    if (log.water_l != null) lines.push(['Water', `${log.water_l} L`]);
+    if (log.litter_state) lines.push(['Litter', log.litter_state + (log.wet_litter_replaced ? ', wet litter replaced' : '')]);
+    if (log.logged_by || log.logged_at) lines.push(['Logged by', [who(log.logged_by), at(log.logged_at || log.device_time)].filter(Boolean).join(' ')]);
+  } else lines.push(['Daily log', 'not recorded']);
+  if (flagOn('enable_biosecurity_signoff', o.room, o.settings)) lines.push(['Biosecurity', o.check?.biosecurity_signed ? ['signed', who(o.check.logged_by), at(o.check.logged_at || o.check.device_time)].filter(Boolean).join(' ') : 'not signed']);
+  return { title: `${o.farm}, ${o.date}`, lines, alerts };
+}
+
+export async function dailyReport(from: string, to: string, house: string): Promise<Table> {
+  const between = (c: string) => (q: any) => q.gte(c, from).lte(c, to);
+  const [status, rooms, sets, logs, checks, mort, batches, buys] = await Promise.all([every('house_status'), every('rooms'), every('farm_settings'), every('daily_logs', between('log_date')), every('daily_checks', between('log_date')), every('mortality'), every('batches'), every('feed_ledger', q => q.eq('entry_type', 'purchase'))]);
+  let people: Record<string, string> = {};
+  try { const r = await client().rpc('poultry_people', { p_farm: farm().id }); if (!r.error) people = Object.fromEntries((r.data as Row[]).map(p => [p.user_id, p.email])); } catch { /* owner view only */ }
+  const set = sets[0] ?? null, roomOf = (h: Row) => rooms.find(r => r.id === h.room_id) ?? null, scope = status.filter(h => !house || h.id === house);
+  const any = (f: (h: Row) => boolean) => scope.some(f);
+  const cols = { size: any(h => density(1, h.length_m, h.width_m) != null), temp: any(h => flagOn('enable_temp_log', roomOf(h), set)), green: any(h => flagOn('enable_green_feed', roomOf(h), set)), bio: any(h => flagOn('enable_biosecurity_signoff', roomOf(h), set)) };
+  const price = mashPricePerKg(buys), head = ['Date', 'Section', 'Batch', 'Bird type', ...(cols.size ? ['Density now (birds/m2)'] : []), 'Mortality to date %', 'Mortality over 5%', ...(cols.temp ? ['Temp AM C', 'Temp PM C'] : []), 'Mash kg', ...(cols.green ? ['Green kg', 'Green %', 'Mash saved KES'] : []), 'Water L', 'Litter', 'Wet litter replaced', ...(cols.bio ? ['Biosecurity signed'] : []), 'Logged by', 'Logged at'];
+  const body: (string | number)[][] = [];
+  for (const l of logs.filter(x => !house || x.house_id === house).sort((a, b) => a.log_date.localeCompare(b.log_date))) {
+    const h = status.find(x => x.id === l.house_id); if (!h) continue;
+    const b = batches.find(x => x.id === l.batch_id || x.id === h.batch_id), room = roomOf(h), lost = b ? sum(mort.filter(m => m.batch_id === b.id && m.log_date <= l.log_date), m => m.deaths + m.culls) : 0, pct = b ? cumMortalityPct(b.birds_placed, lost) : 0;
+    const d = density(h.live_birds, h.length_m, h.width_m), g = greenCheck({ enabled: flagOn('enable_green_feed', room, set), ageDays: h.age_days, mashKg: l.mash_kg, greenKg: l.green_kg }), chk = checks.find(c => c.house_id === l.house_id && c.log_date === l.log_date && c.biosecurity_signed);
+    body.push([l.log_date, h.name, b?.name || '', h.bird_type, ...(cols.size ? [d ? d.perM2 : ''] : []), pct, mortalityAlert(pct) ? 'YES' : '', ...(cols.temp ? [l.temp_morning_c ?? '', l.temp_evening_c ?? ''] : []), l.mash_kg, ...(cols.green ? [flagOn('enable_green_feed', room, set) ? l.green_kg : '', flagOn('enable_green_feed', room, set) ? Math.round(g.ratio * 100) : '', flagOn('enable_green_feed', room, set) && price != null ? mashSaved(l.green_kg, price, set?.green_replaces_mash_pct ?? 100) : ''] : []), l.water_l ?? '', l.litter_state ?? '', l.wet_litter_replaced ? 'yes' : '', ...(cols.bio ? [flagOn('enable_biosecurity_signoff', room, set) ? (chk ? 'yes' : 'no') : ''] : []), people[l.logged_by] || (l.logged_by ? String(l.logged_by).slice(0, 6) : ''), l.logged_at || l.device_time || '']);
+  }
+  return { head, body };
+}
+export async function batchReport(): Promise<Table> {
+  const batches = await every('batches'), body: (string | number)[][] = [];
+  for (const b of batches.sort((a, c) => a.placed_on.localeCompare(c.placed_on))) {
+    const e = await batchSummary(b), closed = b.status === 'closed';
+    body.push([b.name, b.bird_type, b.placed_on, b.status, b.birds_placed, e.birdsSold, closed ? Number(b.final_mortality_pct) : e.mortalityPct, Math.round(e.birdRevenue), Math.round(e.eggRevenue), Math.round(e.chick), Math.round(e.feedCost), Math.round(e.other), Math.round(e.dressOut), closed ? Number(b.final_profit_kes) : e.profit, (closed ? b.final_fcr : e.fcr?.value) ?? '', e.fcr?.unit ?? '']);
+  }
+  return { head: ['Batch', 'Type', 'Placed', 'Status', 'Birds placed', 'Birds sold', 'Mortality %', 'Bird sales KES', 'Egg sales est KES', 'Chicks KES', 'Feed KES', 'Other expenses KES', 'Dressing KES', 'Profit KES', 'FCR', 'FCR unit'], body };
+}

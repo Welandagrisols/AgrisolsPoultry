@@ -23,3 +23,20 @@ export async function printReceipt(farm: string, r: any, copy = false) {
     await P.setAlignment('center'); await P.printText(t.foot.join('\n') + '\n'); await P.lineWrap(4);
   } catch (e: any) { Alert.alert('Print failed', e?.message || String(e)); }
 }
+
+// ---------- daily control slip (58 mm) ----------
+import type { Summary } from './reports';
+export function slipText(s: Summary): string[] {
+  const out: string[] = [...wrap(s.title), '-'.repeat(W)];
+  for (const [a, b] of s.lines) out.push(...(a.length + b.length < W ? [two(a, b)] : [a + ':', ...wrap(b)]));
+  if (s.alerts.length) { out.push('-'.repeat(W), 'ALERTS'); for (const a of s.alerts) out.push(...wrap('! ' + a)); }
+  out.push('-'.repeat(W), 'Powered by Agrisols Systems');
+  return out.flatMap(l => l.split('\n'));
+}
+export async function printSlip(s: Summary) {
+  let P: any;
+  try { P = require('@mitsuharu/react-native-sunmi-printer-library'); await P.prepare(); }
+  catch { return Alert.alert('No Sunmi printer found', 'Printing works only in the installed app on a Sunmi device. Use Share instead.'); }
+  try { await P.resetPrinterStyle(); await P.setAlignment('left'); await P.printText(slipText(s).join('\n') + '\n'); await P.lineWrap(4); }
+  catch (e: any) { Alert.alert('Print failed', e?.message || String(e)); }
+}
